@@ -1,0 +1,47 @@
+name: Update store data
+
+# 每週一早上（台灣時間 06:17）從 SUM 保修官網抓最新據點與 Google 評價
+# 驗證通過且店家資料真的有變才提交，推上 main 後由 Netlify 自動重新發布
+on:
+  schedule:
+    - cron: '17 22 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-stores
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: cp data/stores.json /tmp/stores-before.json
+      - run: npm run update:data
+      - name: Validate new data
+        run: npm test
+      - name: Check whether store records changed
+        id: diff
+        run: |
+          changed=$(node -e "
+            const fs=require('fs');
+            const a=JSON.parse(fs.readFileSync('/tmp/stores-before.json','utf8')).stores;
+            const b=JSON.parse(fs.readFileSync('data/stores.json','utf8')).stores;
+            console.log(JSON.stringify(a)===JSON.stringify(b)?'no':'yes');")
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - name: Commit updated data
+        if: steps.diff.outputs.changed == 'yes'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898299+github-actions[bot]@users.noreply.github.com'
+          git add data/stores.json
+          git commit -m "Update store data $(TZ=Asia/Taipei date +%F)"
+          git push
